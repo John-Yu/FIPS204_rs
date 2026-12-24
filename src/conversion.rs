@@ -24,9 +24,8 @@ use crate::Q;
 ///
 /// This function is used during keygen and signing, but only operates on the non-secret
 /// `rho` value stored in the public key, so need not be constant-time in normal
-/// operation. To support constant-time `dudect` measurements through the
-/// `dudect_keygen_sign_with_rng()` function exposed when the `dudect` feature
-/// is enabled, the CTEST value would be set to `true` to effectively bypass the rejection.
+/// operation. The compile-time `CTEST` hook can bypass the rejection check in external
+/// constant-time measurement harnesses; this crate currently instantiates it as `false`.
 ///
 /// **Input**:  A byte array of length three, representing bytes `b0`, `b1`, `b2`.<br>
 /// **Output**: An integer modulo `q` or `⊥` (returned as an Error).
@@ -41,7 +40,7 @@ pub(crate) fn coeff_from_three_bytes<const CTEST: bool>(b: [u8; 3]) -> Result<i3
     // 3:   b2′ ← b2′ − 128     ▷ Set the top bit of b2′ to zero
     // 4: end if
     let b2p = i32::from(b[2] & 0x7F);
-    let b2p = if CTEST { b2p & 0x3F } else { b2p }; // Used only for `dudect` measurements
+    let b2p = if CTEST { b2p & 0x3F } else { b2p }; // Used only for CT measurement hooks
 
     // 5: z ← 2^{16}·b2′ + 2^8·b1 + b0
     let z = (b2p << 16) | (i32::from(b[1]) << 8) | i32::from(b[0]);
@@ -63,10 +62,9 @@ pub(crate) fn coeff_from_three_bytes<const CTEST: bool>(b: [u8; 3]) -> Result<i3
 ///
 /// This function is used during keygen, but only operates on the hash-derived
 /// `rho_prime` value that is rejection-sampled/expanded into the internal `s_1` and
-/// `s_2`, so need not be constant-time in normal operation. To support constant-time
-/// `dudect` measurements through the `dudect_keygen_sign_with_rng()` function exposed
-/// when the `dudect` feature is enabled, the CTEST value would be set to `true` to
-/// effectively bypass the rejection.
+/// `s_2`, so need not be constant-time in normal operation. The compile-time `CTEST`
+/// hook can bypass the rejection check in external constant-time measurement harnesses;
+/// this crate currently instantiates it as `false`.
 ///
 /// **Input**:  Integer `b` ∈ {0, 1, ... , 15}.
 ///             Security parameter `η` (eta) must be either 2 or 4.<br>
@@ -140,7 +138,7 @@ pub(crate) fn simple_bit_pack(w: &R, b: i32, bytes_out: &mut [u8]) {
 // and, on every signing attempt, `w1`, both with a = 0. So `b − coeff` and `coeff` are cast, not
 // taken through `abs_diff()` and `unsigned_abs()`, which can compile to a branch on a
 // coefficient. The range that the `debug_assert!` below requires makes the casts exact: `coeff`
-// is at most `b`, and is not negative when `a` is 0. Only the `dudect` measurement hook, which
+// is at most `b`, and is not negative when `a` is 0. Only the CT measurement hook, which
 // skips the norm test on `z`, can pass a coefficient outside that range.
 #[allow(clippy::cast_sign_loss)]
 pub(crate) fn bit_pack(w: &R, a: i32, b: i32, bytes_out: &mut [u8]) {
@@ -270,10 +268,9 @@ pub(crate) fn bit_unpack(v: &[u8], a: i32, b: i32) -> Result<R, &'static str> {
 /// Encodes a polynomial vector `h` with binary coefficients into a byte string.
 ///
 /// This function is used during signing, but only to produce the non-secret output
-/// signature, so need not be constant-time in normal operation. To support
-/// constant-time `dudect` measurements through the `dudect_keygen_sign_with_rng()`
-/// function exposed when the `dudect` feature is enabled, the CTEST value would be
-/// set to `true` to effectively bypass some of the loop decisions.
+/// signature, so need not be constant-time in normal operation. The compile-time
+/// `CTEST` hook can bypass some loop decisions in external constant-time measurement
+/// harnesses; this crate currently instantiates it as `false`.
 ///
 /// **Input**:  A polynomial vector `h ∈ R^k_2` such that at most `ω` of the coefficients in `h` are equal to `1`.
 ///             Security parameters `ω` (omega) and k must sum to be less than 256. <br>

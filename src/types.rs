@@ -6,15 +6,14 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 /// joint-iso-itu-t(2) country(16) us(840) organization(1) gov(101) csor(3) nistalgorithm(4) hashalgs(2)
 /// See also <https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration#Hash>
 ///
-/// The caller hashes the message. With one of these OIDs, `try_hash_sign` and `hash_verify` need
-/// the whole digest: 28 bytes for the -224 functions, 32 for the -256 functions and SHAKE128
-/// (256-bit output), 48 for the -384 functions, and 64 for the -512 functions and SHAKE256
-/// (512-bit output). Another OID must be DER-encoded and takes a digest of up to 1024 bytes.
-/// FIPS 204 §5.4 asks for a digest of at least 2λ bits to keep the parameter set's strength:
-/// 256 bits for ML-DSA-44, 384 for ML-DSA-65 and 512 for ML-DSA-87.
+/// The caller hashes the message. Only these 12 NIST pre-hash OIDs are accepted, and the digest
+/// must be exactly the function's full output length: 28 bytes for the -224 functions, 32 for
+/// the -256 functions and SHAKE128 (256-bit output), 48 for the -384 functions, and 64 for the
+/// -512 functions and SHAKE256 (512-bit output). FIPS 204 §5.4 requires at least `2λ` bits for
+/// the selected parameter set, so the 28-byte functions are rejected for all parameter sets,
+/// 32-byte functions are allowed only for ML-DSA-44, 48-byte functions for ML-DSA-44/65, and
+/// 64-byte functions for all three. Other OIDs and empty digests are rejected.
 pub mod pre_hash {
-    #![allow(dead_code)]
-
     /// DER-encoded OID for id-sha224
     pub const SHA2_224: [u8; 11] = [
         0x06u8, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04,

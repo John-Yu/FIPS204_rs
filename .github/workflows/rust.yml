@@ -30,12 +30,31 @@ jobs:
     # there, and the branch-free arithmetic fixes are exercised without debug assertions
     - name: Run tests (release)
       run: cargo test --release --verbose
+    - name: Run tests (release, overflow checks)
+      env:
+        RUSTFLAGS: "-C overflow-checks=on"
+      run: cargo test --release --all-features --verbose
     - name: Run tests (no default features)
       run: cargo test --no-default-features --verbose
     - name: Docs
       env:
         RUSTDOCFLAGS: "-D warnings"
       run: cargo doc --no-deps
+    - name: Install bare-metal target
+      run: rustup target add thumbv7em-none-eabihf
+    - name: Check no_std bare-metal build
+      run: cargo check --no-default-features --target thumbv7em-none-eabihf
+
+  semver:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install cargo-semver-checks
+      run: cargo install cargo-semver-checks --locked
+    - name: Check API compatibility against 2.0.0
+      run: cargo semver-checks check-release --baseline-version 2.0.0
 
   msrv:
 

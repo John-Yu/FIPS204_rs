@@ -1,11 +1,12 @@
 [package]
 name = "fips204_rs"
-description = "FIPS 204: Module-Lattice-Based Digital Signature"
-version = "2.0.0"
+description = "FIPS 204 ML-DSA and HashML-DSA in pure Rust: no_std, typed API, zeroizing secrets"
+version = "2.0.1"
 authors = ["John Yu <cb8866@sina.com>"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
-keywords = ["FIPS204", "lattice", "dilithium", "signature"]
+documentation = "https://docs.rs/fips204_rs"
+keywords = ["fips204", "ml-dsa", "post-quantum", "dilithium", "signature"]
 categories = ["cryptography", "no-std"]
 repository = "https://github.com/John-Yu/FIPS204_rs"
 readme = "README.md"

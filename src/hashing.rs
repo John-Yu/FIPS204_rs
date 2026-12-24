@@ -67,10 +67,9 @@ pub(crate) fn g128_xof(v: &[&[u8]]) -> impl XofReader {
 ///
 /// This function is used during signing, but only operates on a portion of the
 /// non-secret output `c_tilde` element within the signature, so need not be constant-
-/// time in normal operation. To support constant-time `dudect` measurements through
-/// the `dudect_keygen_sign_with_rng()` function exposed when the `dudect` feature is
-/// enabled, the CTEST value would be set to `true` to effectively bypass some of the
-/// loop decisions.
+/// time in normal operation. The compile-time `CTEST` hook can bypass some loop decisions
+/// in external constant-time measurement harnesses; this crate currently instantiates it
+/// as `false`.
 ///
 /// **Input**: A seed `ρ ∈ B^{λ/4}` <br>
 /// **Output**: A polynomial `c` in `Rq`.

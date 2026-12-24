@@ -15,10 +15,11 @@ pub trait KeyGen {
     type PrivateKey;
 
     /// Generates a public and private key pair specific to this security parameter set.
-    /// This function utilizes the **provided** random number generator. Within one attempt,
-    /// key generation avoids branches on secret data. Sampling `s_1` and `s_2` in FIPS 204
-    /// `ExpandS` (Algorithm 33) may repeat. The provided random number generator and `rho`
-    /// (stored in the public key) are not treated as secret.
+    /// This function utilizes the **provided** random number generator. Sampling `s_1` and `s_2`
+    /// in FIPS 204 `ExpandS` (Algorithm 33) may repeat and reveals the sampling outcomes and the
+    /// number of attempts. Polynomial arithmetic uses masked operations to avoid data-dependent
+    /// branches on secret coefficients. The provided random number generator and `rho` (stored in
+    /// the public key) are not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::RngFailure`] when the random number generator fails.
@@ -26,10 +27,11 @@ pub trait KeyGen {
         rng: &mut impl CryptoRngCore,
     ) -> Result<(Self::PublicKey, Self::PrivateKey), Error>;
     /// Generates a public and private key pair specific to this security parameter set.
-    /// This function utilizes the **OS default** random number generator. Within one attempt,
-    /// key generation avoids branches on secret data. Sampling `s_1` and `s_2` in FIPS 204
-    /// `ExpandS` (Algorithm 33) may repeat. The OS random number generator and `rho` (stored
-    /// in the public key) are not treated as secret.
+    /// This function utilizes the **OS default** random number generator. Sampling `s_1` and `s_2`
+    /// in FIPS 204 `ExpandS` (Algorithm 33) may repeat and reveals the sampling outcomes and the
+    /// number of attempts. Polynomial arithmetic uses masked operations to avoid data-dependent
+    /// branches on secret coefficients. The OS random number generator and `rho` (stored in the
+    /// public key) are not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::RngFailure`] when the random number generator fails.
@@ -38,10 +40,10 @@ pub trait KeyGen {
         Self::try_keygen_with_rng(&mut OsRng)
     }
     /// Generates a public and private key pair specific to this security parameter set
-    /// based on a provided seed. <br>
-    /// Within one attempt, key generation avoids branches on secret data. Sampling `s_1` and
-    /// `s_2` in FIPS 204 `ExpandS` (Algorithm 33) may repeat. `rho`, stored in the public key,
-    /// is not treated as secret.
+    /// based on a provided seed. Sampling `s_1` and `s_2` in FIPS 204 `ExpandS` (Algorithm 33)
+    /// may repeat and reveals the sampling outcomes and the number of attempts. Polynomial
+    /// arithmetic uses masked operations to avoid data-dependent branches on secret
+    /// coefficients. `rho`, stored in the public key, is not treated as secret.
     #[must_use]
     fn keygen_from_seed(xi: &[u8; 32]) -> (Self::PublicKey, Self::PrivateKey);
 }
@@ -55,10 +57,11 @@ pub trait Signer {
 
     /// Attempt to sign the given message, returning a digital signature on success, or an error if
     /// something went wrong. This function utilizes the **OS default** random number generator.
-    /// Within one attempt, signing avoids branches on secret data. The rejection loop in
-    /// FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may repeat, so the number of attempts is
-    /// not constant. The OS random number generator and `rho` (stored in the public key) are
-    /// not treated as secret.
+    /// Polynomial arithmetic uses masked operations to avoid data-dependent branches on secret
+    /// coefficients. The rejection loop in FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may
+    /// repeat; each attempt reveals acceptance or rejection, the failed check stage and the total
+    /// number of attempts. No complete constant-time guarantee is claimed. The OS random number
+    /// generator and `rho` (stored in the public key) are not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::RngFailure`] when the random number generator fails, [`Error::CtxTooLong`]
@@ -71,10 +74,11 @@ pub trait Signer {
     }
     /// Attempt to sign the given message, returning a digital signature on success, or an error if
     /// something went wrong. This function utilizes the **provided** random number generator.
-    /// Within one attempt, signing avoids branches on secret data. The rejection loop in
-    /// FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may repeat, so the number of attempts is
-    /// not constant. The provided random number generator and `rho` (stored in the public key)
-    /// are not treated as secret.
+    /// Polynomial arithmetic uses masked operations to avoid data-dependent branches on secret
+    /// coefficients. The rejection loop in FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may
+    /// repeat; each attempt reveals acceptance or rejection, the failed check stage and the total
+    /// number of attempts. No complete constant-time guarantee is claimed. The provided random
+    /// number generator and `rho` (stored in the public key) are not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::RngFailure`] when the random number generator fails, [`Error::CtxTooLong`]
@@ -90,9 +94,11 @@ pub trait Signer {
     /// something went wrong. The 32-byte `seed` is used directly as the per-signature randomness
     /// `rnd` (FIPS 204 Algorithm 2): an all-zero seed selects the deterministic variant, while any
     /// other value supplies caller-chosen hedging randomness. It is not a private-key seed.
-    /// Within one attempt, signing avoids branches on secret data. The rejection loop in
-    /// FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may repeat, so the number of attempts is
-    /// not constant. `rho`, stored in the public key, is not treated as secret.
+    /// Polynomial arithmetic uses masked operations to avoid data-dependent branches on secret
+    /// coefficients. The rejection loop in FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may
+    /// repeat; each attempt reveals acceptance or rejection, the failed check stage and the total
+    /// number of attempts. No complete constant-time guarantee is claimed. `rho`, stored in the
+    /// public key, is not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::CtxTooLong`] when `ctx` is longer than 255 bytes, or
@@ -105,19 +111,22 @@ pub trait Signer {
         ctx: &[u8],
     ) -> Result<Self::Signature, Error>;
     /// Attempt to sign a precomputed digest, returning a HashML-DSA signature on success, or an
-    /// error if something went wrong. `hash` is `PH(M)` and `hash_oid` is the DER encoding of that
-    /// pre-hash, including the tag and length. [`crate::pre_hash`] provides the NIST CSOR encodings,
-    /// and for those `hash` must be the whole digest. This function does not hash `hash` again.
-    /// It utilizes the **default OS** random number generator. Within one attempt, signing avoids
-    /// branches on secret data. The rejection loop in FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`,
-    /// may repeat, so the number of attempts is not constant. The OS random number generator and
-    /// `rho` (stored in the public key) are not treated as secret.
+    /// error if something went wrong. `hash` is `PH(M)` and `hash_oid` is one of the approved
+    /// DER-encoded pre-hash OIDs in [`crate::pre_hash`]. The digest must have that function's
+    /// output length and meet the selected parameter set's `2λ`-bit minimum; other OIDs and
+    /// digests are rejected. This function does not hash `hash` again.
+    /// It utilizes the **default OS** random number generator. Polynomial arithmetic uses masked
+    /// operations to avoid data-dependent branches on secret coefficients. The rejection loop in
+    /// FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may repeat; each attempt reveals acceptance
+    /// or rejection, the failed check stage and the total number of attempts. No complete
+    /// constant-time guarantee is claimed. The OS random number generator and `rho` (stored in the
+    /// public key) are not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::RngFailure`] when the random number generator fails, [`Error::CtxTooLong`]
-    /// when `ctx` is longer than 255 bytes, [`Error::InvalidPreHashOid`] when `hash_oid` is empty
-    /// or not a DER-encoded OID, [`Error::InvalidPreHashDigest`] when `hash` is not the output
-    /// length of a [`crate::pre_hash`] OID or is longer than 1024 bytes, or
+    /// when `ctx` is longer than 255 bytes, [`Error::InvalidPreHashOid`] when `hash_oid` is empty,
+    /// malformed or not an approved pre-hash OID, [`Error::InvalidPreHashDigest`] when `hash` has
+    /// the wrong length for its OID or is shorter than the parameter set's `2λ`-bit minimum, or
     /// [`Error::TooManyAttempts`] when signing exceeds its attempt limit.
     #[cfg(feature = "default-rng")]
     fn try_hash_sign(
@@ -129,19 +138,22 @@ pub trait Signer {
         self.try_hash_sign_with_rng(&mut OsRng, hash, ctx, hash_oid)
     }
     /// Attempt to sign a precomputed digest, returning a HashML-DSA signature on success, or an
-    /// error if something went wrong. `hash` is `PH(M)` and `hash_oid` is the DER encoding of that
-    /// pre-hash, including the tag and length. [`crate::pre_hash`] provides the NIST CSOR encodings,
-    /// and for those `hash` must be the whole digest. This function does not hash `hash` again.
-    /// It utilizes the **provided** random number generator. Within one attempt, signing avoids
-    /// branches on secret data. The rejection loop in FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`,
-    /// may repeat, so the number of attempts is not constant. The provided random number generator
-    /// and `rho` (stored in the public key) are not treated as secret.
+    /// error if something went wrong. `hash` is `PH(M)` and `hash_oid` is one of the approved
+    /// DER-encoded pre-hash OIDs in [`crate::pre_hash`]. The digest must have that function's
+    /// output length and meet the selected parameter set's `2λ`-bit minimum; other OIDs and
+    /// digests are rejected. This function does not hash `hash` again.
+    /// It utilizes the **provided** random number generator. Polynomial arithmetic uses masked
+    /// operations to avoid data-dependent branches on secret coefficients. The rejection loop in
+    /// FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may repeat; each attempt reveals acceptance
+    /// or rejection, the failed check stage and the total number of attempts. No complete
+    /// constant-time guarantee is claimed. The provided random number generator and `rho` (stored
+    /// in the public key) are not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::RngFailure`] when the random number generator fails, [`Error::CtxTooLong`]
-    /// when `ctx` is longer than 255 bytes, [`Error::InvalidPreHashOid`] when `hash_oid` is empty
-    /// or not a DER-encoded OID, [`Error::InvalidPreHashDigest`] when `hash` is not the output
-    /// length of a [`crate::pre_hash`] OID or is longer than 1024 bytes, or
+    /// when `ctx` is longer than 255 bytes, [`Error::InvalidPreHashOid`] when `hash_oid` is empty,
+    /// malformed or not an approved pre-hash OID, [`Error::InvalidPreHashDigest`] when `hash` has
+    /// the wrong length for its OID or is shorter than the parameter set's `2λ`-bit minimum, or
     /// [`Error::TooManyAttempts`] when signing exceeds its attempt limit.
     fn try_hash_sign_with_rng(
         &self,
@@ -151,21 +163,24 @@ pub trait Signer {
         hash_oid: &[u8],
     ) -> Result<Self::Signature, Error>;
     /// Attempt to sign a precomputed digest, returning a HashML-DSA signature on success, or an
-    /// error if something went wrong. `hash` is `PH(M)` and `hash_oid` is the DER encoding of that
-    /// pre-hash, including the tag and length. [`crate::pre_hash`] provides the NIST CSOR encodings,
-    /// and for those `hash` must be the whole digest. This function does not hash `hash` again.
+    /// error if something went wrong. `hash` is `PH(M)` and `hash_oid` is one of the approved
+    /// DER-encoded pre-hash OIDs in [`crate::pre_hash`]. The digest must have that function's
+    /// output length and meet the selected parameter set's `2λ`-bit minimum; other OIDs and
+    /// digests are rejected. This function does not hash `hash` again.
     /// The 32-byte `seed` is used directly as the per-signature randomness `rnd`: an all-zero seed
     /// selects the deterministic variant, while any other value supplies caller-chosen hedging
     /// randomness. It is not a private-key seed.
-    /// Within one attempt, signing avoids branches on secret data. The rejection loop in FIPS 204
-    /// Algorithm 7, `ML-DSA.Sign_internal`, may repeat, so the number of attempts is not constant.
-    /// `rho`, stored in the public key, is not treated as secret.
+    /// Polynomial arithmetic uses masked operations to avoid data-dependent branches on secret
+    /// coefficients. The rejection loop in FIPS 204 Algorithm 7, `ML-DSA.Sign_internal`, may
+    /// repeat; each attempt reveals acceptance or rejection, the failed check stage and the total
+    /// number of attempts. No complete constant-time guarantee is claimed. `rho`, stored in the
+    /// public key, is not treated as secret.
     ///
     /// # Errors
     /// Returns [`Error::CtxTooLong`] when `ctx` is longer than 255 bytes,
-    /// [`Error::InvalidPreHashOid`] when `hash_oid` is empty or not a DER-encoded OID,
-    /// [`Error::InvalidPreHashDigest`] when `hash` is not the output length of a
-    /// [`crate::pre_hash`] OID or is longer than 1024 bytes, or [`Error::TooManyAttempts`] when
+    /// [`Error::InvalidPreHashOid`] when `hash_oid` is empty, malformed or not an approved
+    /// pre-hash OID, [`Error::InvalidPreHashDigest`] when `hash` has the wrong length for its OID
+    /// or is shorter than the parameter set's `2λ`-bit minimum, or [`Error::TooManyAttempts`] when
     /// signing exceeds its attempt limit.
     fn try_hash_sign_with_seed(
         &self,
@@ -191,11 +206,12 @@ pub trait Verifier {
     fn verify(&self, message: &[u8], signature: &Self::Signature, ctx: &[u8]) -> bool;
 
     /// Verifies a HashML-DSA signature over a precomputed digest. `hash` is `PH(M)` and `hash_oid`
-    /// is the DER encoding of that pre-hash, including the tag and length; see [`crate::pre_hash`].
-    /// The caller must supply the same digest and OID that were signed. As this function operates on
-    /// purely public data, it does not provide constant-time assurances. Returns `false` when `ctx`
-    /// is longer than 255 bytes, `hash_oid` is not a DER-encoded OID, `hash` is not the output length
-    /// of a [`crate::pre_hash`] OID or is longer than 1024 bytes, or the signature does not verify.
+    /// is an approved DER-encoded pre-hash OID from [`crate::pre_hash`]; the digest must have that
+    /// function's output length and meet the parameter set's `2λ`-bit minimum. The caller must
+    /// supply the same digest and OID that were signed. As this function operates on purely public
+    /// data, it does not provide constant-time assurances. Returns `false` when `ctx` is longer
+    /// than 255 bytes, `hash_oid` is not an approved pre-hash OID, `hash` has the wrong length or
+    /// is too short, or the signature does not verify.
     #[must_use]
     fn hash_verify(
         &self,
@@ -257,7 +273,7 @@ pub trait SerDes {
 pub trait ParameterSet: sealed::Sealed {
     /// Number of nonzero values in the polynomial c
     const TAU: i32;
-    /// Collision strength of `c_tilde`, in bytes (lambda / 4 in the spec)
+    /// Security parameter λ in bits; the commitment hash `c_tilde` is λ/4 bytes long
     const LAMBDA: usize;
     /// Error size bound for y
     const GAMMA1: i32;

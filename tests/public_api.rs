@@ -20,7 +20,7 @@ fn public_api_contract<P: ParameterSet>() {
     let sign_seed = [0x22u8; 32];
     let message = b"public API contract";
     let ctx = b"ctx";
-    let digest = [0xA5u8; 32];
+    let digest = [0xA5u8; 64];
 
     let (pk, sk) = MlDsa::<P>::keygen_from_seed(&key_seed);
 
@@ -42,15 +42,15 @@ fn public_api_contract<P: ParameterSet>() {
     assert!(!pk.verify(b"other message", &sig, ctx));
     assert!(!pk.verify(message, &sig, b"other ctx"));
 
-    // Seed-based HashML-DSA signing and verification.
+    // Seed-based HashML-DSA signing and verification. SHA-512 is valid for all parameter sets.
     let hash_sig: Signature<P> = sk
-        .try_hash_sign_with_seed(&sign_seed, &digest, ctx, &pre_hash::SHA2_256)
+        .try_hash_sign_with_seed(&sign_seed, &digest, ctx, &pre_hash::SHA2_512)
         .unwrap();
     let hash_sig_bytes: &[u8] = hash_sig.as_ref();
     assert_eq!(hash_sig_bytes.len(), P::SIG_LEN);
-    assert!(pk.hash_verify(&digest, &hash_sig, ctx, &pre_hash::SHA2_256));
-    assert!(!pk.hash_verify(&[0x5Au8; 32], &hash_sig, ctx, &pre_hash::SHA2_256));
-    assert!(!pk.hash_verify(&digest, &hash_sig, b"other ctx", &pre_hash::SHA2_256));
+    assert!(pk.hash_verify(&digest, &hash_sig, ctx, &pre_hash::SHA2_512));
+    assert!(!pk.hash_verify(&[0x5Au8; 64], &hash_sig, ctx, &pre_hash::SHA2_512));
+    assert!(!pk.hash_verify(&digest, &hash_sig, b"other ctx", &pre_hash::SHA2_512));
 
     // The public key can be derived from the private key and verifies the same signature.
     let derived_pk = sk.get_public_key();
@@ -108,9 +108,9 @@ fn public_api_contract<P: ParameterSet>() {
         let rng_sig = rng_sk.try_sign(message, ctx).unwrap();
         assert!(rng_pk.verify(message, &rng_sig, ctx));
         let rng_hash_sig = rng_sk
-            .try_hash_sign(&digest, ctx, &pre_hash::SHA2_256)
+            .try_hash_sign(&digest, ctx, &pre_hash::SHA2_512)
             .unwrap();
-        assert!(rng_pk.hash_verify(&digest, &rng_hash_sig, ctx, &pre_hash::SHA2_256));
+        assert!(rng_pk.hash_verify(&digest, &rng_hash_sig, ctx, &pre_hash::SHA2_512));
     }
 }
 

@@ -42,9 +42,9 @@
 //!
 //! For HashML-DSA the caller hashes the message and passes the digest together with the
 //! DER-encoded OID of the pre-hash function. [`pre_hash`] provides the DER encodings of the
-//! NIST hash and SHAKE OIDs. For those OIDs the digest must be exactly the function's output
-//! length (for example 64 bytes for SHA-512 and SHAKE256, 32 bytes for SHA-256 and SHAKE128);
-//! any other DER-encoded OID accepts a digest of up to 1024 bytes. Signing returns an error
+//! approved NIST hash and SHAKE OIDs. Only those OIDs are accepted: the digest must be exactly
+//! the function's output length and at least 2λ bits (32, 48 or 64 bytes for ML-DSA-44, -65
+//! or -87). Other OIDs, empty digests and wrong lengths are rejected. Signing returns an error
 //! and verification returns `false` when these rules are violated.
 //!
 //! ```
@@ -75,9 +75,12 @@
 //!
 //! # Security
 //!
-//! The implementation has not been independently audited. Within one attempt,
-//! secret-dependent code paths avoid branches on secret data; secret temporaries are wiped on
-//! drop; and the crate forbids `unsafe` code. See the README and the upstream
+//! The implementation has not been independently audited. Polynomial arithmetic uses masked
+//! operations to avoid data-dependent branches on secret coefficients, but the FIPS 204
+//! rejection loops may repeat and reveal the number of attempts, acceptance or rejection, and
+//! the check stage that rejected an attempt. No complete constant-time guarantee is claimed.
+//! Secret temporaries are wiped on drop where practical, and the crate forbids `unsafe` code.
+//! See the README and the upstream
 //! [fips204](https://github.com/integritychain/fips204) for details.
 
 // Implements FIPS 204 Module-Lattice-Based Digital Signature Standard.
@@ -153,30 +156,14 @@ pub use error::Error;
 pub use traits::{KeyGen, ParameterSet, SerDes, Signer, Verifier};
 pub use types::pre_hash;
 
-/// Largest `PH(M)` accepted by HashML-DSA sign and verify. A longer digest is rejected
-/// rather than absorbed into the internal message representative.
-const MAX_PREHASH_LEN: usize = 1024;
-
-/// Checks the pre-hash inputs of HashML-DSA sign and verify (Algorithms 4 and 5). `hash_oid`
-/// must be a DER-encoded OID (tag 0x06, short-form length, content), so that 𝑀′ fixes where the
-/// OID ends and the digest begins. For an OID in [`pre_hash`], `hash` must be exactly as long as
-/// that function's output: the library does not hash, so this catches a message passed where its
-/// digest belongs. Any other OID takes a digest of up to 1024 bytes.
-fn check_pre_hash(hash: &[u8], hash_oid: &[u8]) -> Result<(), Error> {
-    if hash_oid.len() < 3
-        || hash_oid[0] != 0x06
-        || hash_oid[1] >= 0x80
-        || usize::from(hash_oid[1]) != hash_oid.len() - 2
-    {
-        return Err(Error::InvalidPreHashOid);
-    }
-    if hash.len() > MAX_PREHASH_LEN {
+/// Checks the pre-hash inputs of HashML-DSA sign and verify (Algorithms 4 and 5). Only the
+/// approved NIST pre-hash OIDs in [`pre_hash`] are accepted. `hash_oid` must exactly match one
+/// of those canonical DER constants, and `hash` must have that function's output length and be
+/// at least `P::LAMBDA / 4` bytes (2λ bits).
+fn check_pre_hash<P: ParameterSet>(hash: &[u8], hash_oid: &[u8]) -> Result<(), Error> {
+    let digest_len = pre_hash::digest_len(hash_oid).ok_or(Error::InvalidPreHashOid)?;
+    if hash.len() != digest_len || digest_len < P::LAMBDA / 4 {
         return Err(Error::InvalidPreHashDigest);
-    }
-    if let Some(len) = pre_hash::digest_len(hash_oid) {
-        if hash.len() != len {
-            return Err(Error::InvalidPreHashDigest);
-        }
     }
     Ok(())
 }
@@ -232,7 +219,7 @@ macro_rules! functionality {
         const BETA: i32 = Self::TAU * Self::ETA;
         const LAMBDA_DIV4: usize = Self::LAMBDA / 4;
         const W1_LEN: usize = 32 * Self::K * helpers::bit_length((Q - 1) / (2 * Self::GAMMA2) - 1);
-        const CTEST: bool = false; // When true, the logic goes into CT test mode
+        const CTEST: bool = false; // Hook for external CT measurements; currently always false
 
         // types
         type PrivateKey = types::PrivateKey<{ Self::K }, { Self::L }>;
@@ -658,8 +645,8 @@ impl<P: ParameterSet> Signer for PrivateKey<P> {
         hash_oid: &[u8],
     ) -> Result<Self::Signature, Error> {
         check_ctx(ctx)?;
-        // The OID must be DER, and the digest must fit it. Checked before drawing randomness.
-        check_pre_hash(hash, hash_oid)?;
+        // The OID must be approved, and the digest must fit it. Checked before drawing randomness.
+        check_pre_hash::<P>(hash, hash_oid)?;
 
         // 5: rnd ← 𝔹^{32}
         // rnd is wiped when it goes out of scope (FIPS 204 §3.6.3)
@@ -678,7 +665,7 @@ impl<P: ParameterSet> Signer for PrivateKey<P> {
         hash_oid: &[u8],
     ) -> Result<Self::Signature, Error> {
         check_ctx(ctx)?;
-        check_pre_hash(hash, hash_oid)?;
+        check_pre_hash::<P>(hash, hash_oid)?;
         hash_sign_with_rnd::<P>(self, hash, ctx, hash_oid, seed)
     }
 
@@ -722,8 +709,8 @@ impl<P: ParameterSet> Verifier for PublicKey<P> {
         if ctx.len() > 255 {
             return false;
         }
-        // Same checks as HashML-DSA.Sign: a DER OID, and a digest that fits it.
-        if check_pre_hash(hash, hash_oid).is_err() {
+        // Same checks as HashML-DSA.Sign: an approved OID, and a digest that fits it.
+        if check_pre_hash::<P>(hash, hash_oid).is_err() {
             return false;
         }
 
@@ -815,11 +802,11 @@ pub type MlDsa87 = MlDsa<MlDsa87ParameterSet>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pre_hash::{SHA2_256, SHA2_512, SHAKE_128};
+    use pre_hash::{SHA2_256, SHA2_512, SHAKE_128, SHAKE_256};
     use rand_chacha::rand_core::SeedableRng;
     use sha2::{Digest, Sha256, Sha512};
     use sha3::digest::{ExtendableOutput, Update, XofReader};
-    use sha3::Shake128;
+    use sha3::{Shake128, Shake256};
 
     // The caller hashes the message; the library only signs the digest and OID
     fn digest(message: &[u8], hash_oid: &[u8], hash: &mut [u8; 64]) -> Result<usize, &'static str> {
@@ -839,31 +826,38 @@ mod tests {
             let mut reader = hasher.finalize_xof();
             reader.read(&mut hash[0..32]);
             Ok(32)
+        } else if *hash_oid == SHAKE_256 {
+            let mut hasher = Shake256::default();
+            hasher.update(message);
+            let mut reader = hasher.finalize_xof();
+            reader.read(&mut hash[0..64]);
+            Ok(64)
         } else {
             Err("Did not recognize hash_oid")
         }
     }
 
     macro_rules! smoke_test {
-        ($name:ident, $ml_dsa:ty, $pk_len:expr, $first_byte:expr) => {
+        ($name:ident, $ml_dsa:ty, $pk_len:expr, $first_byte:expr, $phs:expr) => {
             #[test]
             fn $name() {
                 let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(123);
                 let message1 = [0u8, 1, 2, 3, 4, 5, 6, 7];
                 let message2 = [7u8, 7, 7, 7, 7, 7, 7, 7];
+                let phs = $phs;
 
                 for _i in 0..32 {
                     let (pk, sk) = <$ml_dsa>::try_keygen_with_rng(&mut rng).unwrap();
                     let sig = sk.try_sign_with_rng(&mut rng, &message1, &[]).unwrap();
                     assert!(pk.verify(&message1, &sig, &[]));
                     assert!(!pk.verify(&message2, &sig, &[]));
-                    for ph in [SHA2_256, SHA2_512, SHAKE_128] {
+                    for &ph in phs {
                         let mut hash = [0u8; 64];
-                        let hashlen = digest(&message1, &ph, &mut hash).unwrap();
+                        let hashlen = digest(&message1, ph, &mut hash).unwrap();
                         let sig = sk
-                            .try_hash_sign_with_rng(&mut rng, &hash[0..hashlen], &[], &ph)
+                            .try_hash_sign_with_rng(&mut rng, &hash[0..hashlen], &[], ph)
                             .unwrap();
-                        let v = pk.hash_verify(&hash[0..hashlen], &sig, &[], &ph);
+                        let v = pk.hash_verify(&hash[0..hashlen], &sig, &[], ph);
                         assert!(v);
                     }
                     assert_eq!(pk.clone().into_bytes(), sk.get_public_key().into_bytes());
@@ -882,11 +876,11 @@ mod tests {
                         Some(Error::CtxTooLong)
                     );
 
-                    for ph in [SHA2_256, SHA2_512, SHAKE_128] {
+                    for &ph in phs {
                         let mut hash = [0u8; 64];
-                        let hashlen = digest(&message1, &ph, &mut hash).unwrap();
-                        let sig = sk.try_hash_sign(&hash[0..hashlen], &[], &ph).unwrap();
-                        let v = pk.hash_verify(&hash[0..hashlen], &sig, &[], &ph);
+                        let hashlen = digest(&message1, ph, &mut hash).unwrap();
+                        let sig = sk.try_hash_sign(&hash[0..hashlen], &[], ph).unwrap();
+                        let v = pk.hash_verify(&hash[0..hashlen], &sig, &[], ph);
                         assert!(v);
                         assert_eq!(
                             sk.try_hash_sign(&hash[0..hashlen], &[], &[]).err(),
@@ -895,12 +889,12 @@ mod tests {
                         assert!(!pk.hash_verify(&hash[0..hashlen], &sig, &[], &[]));
                         // a message where its digest belongs is caught for the known OIDs
                         assert_eq!(
-                            sk.try_hash_sign(&message1, &[], &ph).err(),
+                            sk.try_hash_sign(&message1, &[], ph).err(),
                             Some(Error::InvalidPreHashDigest)
                         );
-                        assert!(!pk.hash_verify(&message1, &sig, &[], &ph));
+                        assert!(!pk.hash_verify(&message1, &sig, &[], ph));
                     }
-                    let too_long = [0u8; MAX_PREHASH_LEN + 1];
+                    let too_long = [0u8; 65];
                     assert_eq!(
                         sk.try_hash_sign(&too_long, &[], &SHA2_256).err(),
                         Some(Error::InvalidPreHashDigest)
@@ -913,11 +907,11 @@ mod tests {
                 let sig = sk.try_sign_with_seed(&[12u8; 32], &message1, &[]).unwrap();
                 assert!(pk.verify(&message1, &sig, &[]));
                 let mut hash = [0u8; 64];
-                let hashlen = digest(&message1, &SHA2_256, &mut hash).unwrap();
+                let hashlen = digest(&message1, &SHA2_512, &mut hash).unwrap();
                 let sig = sk
-                    .try_hash_sign_with_seed(&[34u8; 32], &hash[0..hashlen], &[], &SHA2_256)
+                    .try_hash_sign_with_seed(&[34u8; 32], &hash[0..hashlen], &[], &SHA2_512)
                     .unwrap();
-                assert!(pk.hash_verify(&hash[0..hashlen], &sig, &[], &SHA2_256));
+                assert!(pk.hash_verify(&hash[0..hashlen], &sig, &[], &SHA2_512));
 
                 let pk_bytes = pk.into_bytes();
                 assert!(pk_bytes.len() == $pk_len);
@@ -926,7 +920,27 @@ mod tests {
         };
     }
 
-    smoke_test!(ml_dsa_44_smoke_test, MlDsa44, 1312, 197);
-    smoke_test!(ml_dsa_65_smoke_test, MlDsa65, 1952, 177);
-    smoke_test!(ml_dsa_87_smoke_test, MlDsa87, 2592, 16);
+    // 28-byte functions are below 2λ for every parameter set; 32-byte functions are
+    // valid only for ML-DSA-44; 48-byte functions for ML-DSA-44/65; 64 bytes for all.
+    smoke_test!(
+        ml_dsa_44_smoke_test,
+        MlDsa44,
+        1312,
+        197,
+        &[&SHA2_256[..], &SHA2_512, &SHAKE_128, &SHAKE_256]
+    );
+    smoke_test!(
+        ml_dsa_65_smoke_test,
+        MlDsa65,
+        1952,
+        177,
+        &[&SHA2_512[..], &SHAKE_256]
+    );
+    smoke_test!(
+        ml_dsa_87_smoke_test,
+        MlDsa87,
+        2592,
+        16,
+        &[&SHA2_512[..], &SHAKE_256]
+    );
 }

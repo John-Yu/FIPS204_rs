@@ -14,11 +14,12 @@ pub enum Error {
     InvalidLength,
     /// An encoded public key is malformed (a `t1` coefficient is out of range).
     InvalidPublicKey,
-    /// An encoded private key is malformed (`s1`, `s2` or `t0` is out of range).
+    /// An encoded private key is malformed (`s1` or `s2` is out of range).
     InvalidPrivateKey,
-    /// A pre-hash OID is empty or is not a DER-encoded OID.
+    /// A pre-hash OID is empty, malformed or not a supported NIST pre-hash OID.
     InvalidPreHashOid,
-    /// A pre-hash digest is longer than 1024 bytes or has the wrong length for its OID.
+    /// A pre-hash digest has the wrong length for its OID or is shorter than the parameter set's
+    /// `2λ`-bit minimum.
     InvalidPreHashDigest,
     /// Signing exceeded the FIPS 204 Appendix C limit of 814 rejected attempts.
     TooManyAttempts,
@@ -32,8 +33,8 @@ impl fmt::Display for Error {
             Self::InvalidLength => "input has the wrong length",
             Self::InvalidPublicKey => "invalid encoded public key",
             Self::InvalidPrivateKey => "invalid encoded private key",
-            Self::InvalidPreHashOid => "pre-hash OID is empty or not DER encoded",
-            Self::InvalidPreHashDigest => "pre-hash digest length is invalid for the OID",
+            Self::InvalidPreHashOid => "pre-hash OID is empty, malformed or not supported",
+            Self::InvalidPreHashDigest => "pre-hash digest length is invalid for its OID",
             Self::TooManyAttempts => "signing exceeded the FIPS 204 limit of 814 attempts",
         };
         f.write_str(msg)

@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/John-Yu/FIPS204_rs/actions/workflows/rust.yml/badge.svg)](https://github.com/John-Yu/FIPS204_rs/actions/workflows/rust.yml)
 [![crates.io](https://img.shields.io/crates/v/fips204_rs.svg)](https://crates.io/crates/fips204_rs)
+[![docs.rs](https://docs.rs/fips204_rs/badge.svg)](https://docs.rs/fips204_rs)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![MSRV](https://img.shields.io/badge/MSRV-1.85-blue.svg)](#feature-flags-and-requirements)
 [![no_std](https://img.shields.io/badge/no__std-compatible-brightgreen.svg)](#highlights)
@@ -26,6 +27,21 @@
 > **Warning**
 >
 > This implementation has never been independently audited. **Use at your own risk.**
+
+## Why fips204_rs?
+
+`fips204_rs` is a focused FIPS 204 implementation: ML-DSA and HashML-DSA only, with a typed,
+parameter-generic API over `MlDsa44`, `MlDsa65` and `MlDsa87`.
+
+| If you need... | Choose |
+| :-- | :-- |
+| Typed `PrivateKey<P>` / `PublicKey<P>` API, HashML-DSA digest + DER OID, zeroizing private-key export, `no_std` and no `unsafe` | `fips204_rs` |
+| The module-per-parameter-set API of `integritychain/fips204` or its existing dependency ecosystem | `fips204` |
+| RustCrypto's `ml-dsa` API conventions or integration with the wider RustCrypto ecosystem | RustCrypto `ml-dsa` |
+
+`fips204_rs` is not a drop-in replacement for either crate; see
+[Relationship to upstream fips204](#relationship-to-upstream-fips204) and
+[Relationship to RustCrypto ml-dsa](#relationship-to-rustcrypto-ml-dsa).
 
 ## Parameter sets
 
@@ -54,6 +70,19 @@ The `default-rng` feature is enabled by default and provides the OS-RNG convenie
 ```toml
 fips204_rs = { version = "2", default-features = false }
 ```
+
+On `no_std` targets, disable default features and use the seed-based or caller-supplied RNG APIs:
+
+```rust
+use fips204_rs::{KeyGen, MlDsa44, Signer, Verifier};
+
+let (pk, sk) = MlDsa44::keygen_from_seed(&[0x42u8; 32]);
+let sig = sk.try_sign_with_seed(&[0u8; 32], b"message", b"ctx").unwrap();
+assert!(pk.verify(b"message", &sig, b"ctx"));
+```
+
+The `*_with_rng` methods accept any `rand_core` 0.6 RNG when a target provides its own entropy
+source; the seed-based methods need no RNG at all.
 
 ## Quick start
 
@@ -109,22 +138,29 @@ assert!(pk.hash_verify(&digest[..], &sig, b"ctx", &pre_hash::SHA2_256));
 
 `pre_hash` contains DER-encoded OIDs for `SHA2_224`, `SHA2_256`, `SHA2_384`, `SHA2_512`,
 `SHA2_512_224`, `SHA2_512_256`, `SHA3_224`, `SHA3_256`, `SHA3_384`, `SHA3_512`, `SHAKE_128` and
-`SHAKE_256`. For these OIDs the digest must be exactly the function's output length (for example
-32 bytes for SHA-256 and SHAKE128, 64 bytes for SHA-512 and SHAKE256); any other DER-encoded OID
-accepts a digest of up to 1024 bytes. Signing returns an error and verification returns `false`
-when the OID or digest length is invalid.
+`SHAKE_256`. Only these OIDs are accepted, and the digest must be exactly the function's full
+output length. FIPS 204 §5.4 also requires at least `2λ` bits of pre-hash strength: the 28-byte
+functions are rejected for all parameter sets, 32-byte functions are allowed only for ML-DSA-44,
+48-byte functions for ML-DSA-44/65, and 64-byte functions for all three. Other OIDs, empty
+digests and wrong lengths are rejected; signing returns an error and verification returns
+`false` when these rules are violated.
 
-> **Upgrading from 1.x:** the 2.0.0 HashML-DSA API replaces the old `Ph` enum with the digest +
+> **Behavior change in 2.0.1:** HashML-DSA now rejects any OID outside the 12 approved NIST
+> pre-hash OIDs, empty digests, and digests below the selected parameter set's `2λ`-bit minimum.
+> Previously, an arbitrary DER-like OID could be used with a digest of up to 1024 bytes.
+
+> **Upgrading from 1.x:** the 2.0 HashML-DSA API replaces the old `Ph` enum with the digest +
 > OID form shown above.
 
 ## Security properties
 
-- **Branch-free secret paths within one attempt.** Key generation and signing use masked
+- **Masked arithmetic with explicit rejection leakage.** Key generation and signing use masked
   arithmetic (`neg_mask` with `black_box`, mask-based norms and hints, wrapping arithmetic on
-  secret values) so that secret data does not control branches. The rejection loops in `ExpandS`
-  and `ML-DSA.Sign_internal` may repeat, so the *number of attempts* is not constant; `rho`
-  (stored in the public key) and the random number generator are not treated as secret.
-  Verification operates on public data only.
+  secret values) so that polynomial arithmetic does not introduce data-dependent branches on
+  secret coefficients. The rejection loops in `ExpandS` and `ML-DSA.Sign_internal` may repeat
+  and reveal acceptance or rejection, the failed check stage, and the number of attempts; no
+  complete constant-time guarantee is claimed. `rho` (stored in the public key) and the random
+  number generator are not treated as secret. Verification operates on public data only.
 - **Bounded work on malformed keys.** Signing stops after the FIPS 204 Appendix C limit of 814
   attempts and returns an error. Deserializing a private key rejects `s1` or `s2` coefficients
   outside `[−η, η]`.
@@ -144,6 +180,38 @@ when the OID or digest length is invalid.
 The fixes for `GHSA-qm6h-6xvj-x26r`, `GHSA-76g4-mq38-7mcv` and `GHSA-p9j3-gfcv-m6fg` come from
 upstream fips204 0.5.1 / 0.5.2; see its CHANGELOG for the full details.
 
+## Verification and status
+
+| Area | Status |
+| :-- | :-- |
+| Algorithms | ML-DSA-44 / ML-DSA-65 / ML-DSA-87 (pure ML-DSA) and HashML-DSA with digest + DER OID |
+| NIST ACVP vectors | Key generation, signature generation and signature verification vectors from the NIST ACVP-Server are exercised by `tests/nist_vectors` |
+| C2SP CCTV | Accumulated key-generation and signing tests: 10,000 iterations in release builds and 100 in debug builds (`tests/accumulated.rs`) |
+| Public API contracts | `tests/public_api.rs` covers the main call shapes and lifecycle across parameter sets and supported feature combinations |
+| CI | Formatting, Clippy with `-D warnings`, tests (default features, all features, release, release with overflow checks, no default features), docs with `-D warnings`, bare-metal `no_std` target check, `cargo-semver-checks` against 2.0.0, and MSRV 1.85 |
+| Memory safety | `#![forbid(unsafe_code)]`, `#![no_std]`, no allocator required; secret material is wiped on drop as described above |
+| Formal verification | **Not performed**; see [Related verification work](#related-verification-work) |
+| Independent audit | **Not performed** |
+| FIPS 140 / CMVP validation | **Not claimed** |
+
+### Related verification work
+
+Anthropic's [crypto-notes 000007](https://github.com/anthropics/crypto-notes/tree/main/notes/000007-verified-ml-dsa)
+gives a Lean security proof for machine-code implementations of FIPS 204 Algorithms 6–8 on
+x86-64 and AArch64. That work explicitly excludes HashML-DSA and verification from μ, has a
+processor-model and key-generation scope, and is not a general-purpose Rust/`no_std` API.
+`fips204_rs` does not claim to inherit that proof; we cite it as a reference for the security
+boundary and side-channel leakage described above.
+
+Known limitations:
+
+- Polynomial arithmetic is masked, but signing rejection loops reveal acceptance/rejection, the
+  failed check stage, and the number of attempts (see [Security properties](#security-properties)).
+- `SerDes::into_bytes` returns a plain fixed-size array; callers must use `into_zeroizing_bytes`
+  or wipe copies themselves.
+- The crate does not provide SIMD acceleration or claim formal verification; performance is a
+  figure of merit, not a hardened property.
+
 ## Feature flags and requirements
 
 - **MSRV:** Rust 1.85 (the same as upstream fips204 0.5.x). `cargo +1.85.0 test` passes.
@@ -154,7 +222,7 @@ upstream fips204 0.5.1 / 0.5.2; see its CHANGELOG for the full details.
   NIST ACVP internal compliance tests (`sign_internal`, `sign_mu`, `verify_internal`,
   `verify_mu`). Test-only and semver-exempt: not part of the public API.
 
-## Upgrading from 1.x to 2.0.0
+## Upgrading from 1.x to 2.0
 
 - **HashML-DSA:** `Ph` and the old message-based `try_hash_sign*` / `hash_verify` signatures are
   replaced by the digest + DER OID API shown in [HashML-DSA](#hashml-dsa); `pre_hash` replaces `Ph`.
@@ -176,6 +244,49 @@ upstream fips204 0.5.1 / 0.5.2; see its CHANGELOG for the full details.
 - **New error paths:** signing can return an error after 814 rejected attempts, and private key
   deserialization rejects out-of-range `s1` / `s2` coefficients.
 - **Security:** includes the upstream 0.5.1 / 0.5.2 constant-time, overflow and zeroization fixes.
+
+### Coming from upstream `fips204`
+
+The call shapes are intentionally close, but the types are organized differently: `fips204_rs` uses
+the marker types `MlDsa44` / `MlDsa65` / `MlDsa87` instead of one module per parameter set, returns
+a typed `Error`, and provides `into_zeroizing_bytes()` for private-key export.
+
+| Task | `fips204` 0.5.x | `fips204_rs` 2.x |
+| :-- | :-- | :-- |
+| Key generation | `fips204::ml_dsa_44::try_keygen()?` | `MlDsa44::try_keygen()?` |
+| Sign / verify | `sk.try_sign(msg, ctx)?`, `pk.verify(msg, &sig, ctx)` | Same method names on `PrivateKey<P>` / `PublicKey<P>` |
+| HashML-DSA | `sk.try_hash_sign(&digest, ctx, &pre_hash::SHA2_256)?` | Same, with `fips204_rs::pre_hash` |
+| Public key bytes | `pk.into_bytes()` / `ml_dsa_44::PublicKey::try_from_bytes(&bytes)?` | `pk.into_bytes()` / `<MlDsa44 as KeyGen>::PublicKey::try_from_bytes(&bytes)?` |
+| Private key bytes | `sk.into_bytes()` (wipe manually) | `sk.into_zeroizing_bytes()` (wrapped in `Zeroizing`) |
+| Errors | `&'static str` | `fips204_rs::Error` |
+
+```rust
+// Before: fips204 0.5.x
+use fips204::ml_dsa_44;
+use fips204::traits::{SerDes, Signer, Verifier};
+
+let (pk, sk) = ml_dsa_44::try_keygen()?;
+let sig = sk.try_sign(msg, ctx)?;
+assert!(pk.verify(msg, &sig, ctx));
+let hash_sig = sk.try_hash_sign(&digest[..], ctx, &fips204::pre_hash::SHA2_256)?;
+assert!(pk.hash_verify(&digest[..], &hash_sig, ctx, &fips204::pre_hash::SHA2_256));
+let pk_bytes = pk.into_bytes();
+let pk2 = ml_dsa_44::PublicKey::try_from_bytes(&pk_bytes)?;
+let sk_bytes = sk.into_bytes(); // plain array: wipe it after use
+
+// After: fips204_rs 2.x
+use fips204_rs::{pre_hash, KeyGen, MlDsa44, SerDes, Signer, Verifier};
+
+let (pk, sk) = MlDsa44::try_keygen()?;
+let sig = sk.try_sign(msg, ctx)?;
+assert!(pk.verify(msg, &sig, ctx));
+let hash_sig = sk.try_hash_sign(&digest[..], ctx, &pre_hash::SHA2_256)?;
+assert!(pk.hash_verify(&digest[..], &hash_sig, ctx, &pre_hash::SHA2_256));
+let pk_bytes = pk.into_bytes();
+let pk2 = <MlDsa44 as KeyGen>::PublicKey::try_from_bytes(&pk_bytes)?;
+let sk_bytes = sk.into_zeroizing_bytes(); // Zeroizing<[u8; 2560]>
+let sk2 = <MlDsa44 as KeyGen>::PrivateKey::try_from_bytes(&sk_bytes)?;
+```
 
 ## Performance
 

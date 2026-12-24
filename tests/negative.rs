@@ -1,6 +1,9 @@
 // Negative tests for input checking.
 use fips204_rs::pre_hash;
-use fips204_rs::{Error, KeyGen, MlDsa44, MlDsa65, MlDsa87, SerDes, Signer, Verifier};
+use fips204_rs::{
+    Error, KeyGen, MlDsa, MlDsa44, MlDsa44ParameterSet, MlDsa65, MlDsa65ParameterSet, MlDsa87,
+    MlDsa87ParameterSet, ParameterSet, SerDes, Signer, Verifier,
+};
 
 // Sets coefficient j of polynomial `poly` of s1 || s2 in a serialized private key. skEncode stores
 // each coefficient x as η − x in c = bitlen(2η) bits, low bits first, after ρ || K || tr.
@@ -88,15 +91,14 @@ fn sign_attempt_limit_44() {
     assert!(res.is_ok() || res.err() == Some(Error::TooManyAttempts));
 }
 
-// HashML-DSA takes the digest, not the message. For a `pre_hash` OID the digest must have that
-// function's output length, so a message passed in its place is an error rather than a signature
-// no other implementation verifies. Other OIDs must be DER-encoded, which fixes where the OID ends
-// and the digest begins in M′.
-#[test]
-fn hash_sign_digest_and_oid_checks_44() {
-    let (pk, sk) = MlDsa44::keygen_from_seed(&[1u8; 32]);
+// HashML-DSA takes the digest, not the message. Only the 12 approved NIST pre-hash OIDs are
+// accepted; the digest must be exactly the function's output length and at least 2λ bits for
+// the selected parameter set. Other OIDs, malformed OIDs and empty digests are rejected.
+fn hash_sign_digest_and_oid_checks<P: ParameterSet>() {
+    let (pk, sk) = MlDsa::<P>::keygen_from_seed(&[1u8; 32]);
     let seed = [3u8; 32];
     let ctx = b"ctx";
+    let message_sig = sk.try_sign_with_seed(&seed, b"message", ctx).unwrap();
 
     for (oid, len) in [
         (&pre_hash::SHA2_224[..], 28),
@@ -113,42 +115,50 @@ fn hash_sign_digest_and_oid_checks_44() {
         (&pre_hash::SHAKE_256, 64),
     ] {
         let digest = [7u8; 65];
-        let sig = sk
-            .try_hash_sign_with_seed(&seed, &digest[..len], ctx, oid)
-            .unwrap();
-        assert!(pk.hash_verify(&digest[..len], &sig, ctx, oid));
-        for bad_len in [0, len - 1, len + 1] {
+        if len >= P::LAMBDA / 4 {
+            let sig = sk
+                .try_hash_sign_with_seed(&seed, &digest[..len], ctx, oid)
+                .unwrap();
+            assert!(pk.hash_verify(&digest[..len], &sig, ctx, oid));
+            for bad_len in [0, len - 1, len + 1] {
+                assert_eq!(
+                    sk.try_hash_sign_with_seed(&seed, &digest[..bad_len], ctx, oid)
+                        .err(),
+                    Some(Error::InvalidPreHashDigest)
+                );
+                assert!(!pk.hash_verify(&digest[..bad_len], &sig, ctx, oid));
+            }
+        } else {
             assert_eq!(
-                sk.try_hash_sign_with_seed(&seed, &digest[..bad_len], ctx, oid)
+                sk.try_hash_sign_with_seed(&seed, &digest[..len], ctx, oid)
                     .err(),
                 Some(Error::InvalidPreHashDigest)
             );
-            assert!(!pk.hash_verify(&digest[..bad_len], &sig, ctx, oid));
+            assert!(!pk.hash_verify(&digest[..len], &message_sig, ctx, oid));
         }
     }
 
-    // A message where the digest belongs (the 1.x API hashed the message itself)
+    // A message where the digest belongs (the 1.x API hashed the message itself).
     assert_eq!(
         sk.try_hash_sign_with_seed(&seed, b"hello", ctx, &pre_hash::SHA2_256)
             .err(),
         Some(Error::InvalidPreHashDigest)
     );
 
-    // OIDs that are empty or not DER
-    let digest = [7u8; 32];
+    // OIDs that are empty, malformed, not one of the approved constants, or a different valid
+    // DER OID such as 1.2.3.4 are all rejected.
+    let digest = [7u8; 64];
     let sig = sk
-        .try_hash_sign_with_seed(&seed, &digest, ctx, &pre_hash::SHA2_256)
+        .try_hash_sign_with_seed(&seed, &digest, ctx, &pre_hash::SHA2_512)
         .unwrap();
-    assert_eq!(
-        sk.try_hash_sign_with_seed(&seed, &digest, ctx, &[]).err(),
-        Some(Error::InvalidPreHashOid)
-    );
     for oid in [
+        &[][..],
         &[0xffu8][..],
-        &[0x06],
-        &[0x06, 0x00],
-        &[0x04, 0x01, 0x00],
-        &pre_hash::SHA2_256[..10],
+        &[0x06][..],
+        &[0x06, 0x00][..],
+        &[0x04, 0x01, 0x00][..],
+        &pre_hash::SHA2_512[..10],
+        &[0x06, 0x03, 0x2a, 0x03, 0x04][..], // 1.2.3.4
     ] {
         assert_eq!(
             sk.try_hash_sign_with_seed(&seed, &digest, ctx, oid).err(),
@@ -157,25 +167,25 @@ fn hash_sign_digest_and_oid_checks_44() {
         assert!(!pk.hash_verify(&digest, &sig, ctx, oid));
     }
 
-    // The same bytes of OID || digest, split elsewhere, do not verify
-    let mut shifted = vec![pre_hash::SHA2_256[10]];
+    // The same bytes of OID || digest, split elsewhere, do not verify.
+    let mut shifted = vec![pre_hash::SHA2_512[10]];
     shifted.extend_from_slice(&digest);
-    assert!(!pk.hash_verify(&shifted, &sig, ctx, &pre_hash::SHA2_256[..10]));
+    assert!(!pk.hash_verify(&shifted, &sig, ctx, &pre_hash::SHA2_512[..10]));
+}
 
-    // Another DER OID (here 1.2.3.4) takes a digest of up to 1024 bytes
-    let other_oid = [0x06, 0x03, 0x2a, 0x03, 0x04];
-    for len in [1, 20, 1024] {
-        let digest = vec![9u8; len];
-        let sig = sk
-            .try_hash_sign_with_seed(&seed, &digest, ctx, &other_oid)
-            .unwrap();
-        assert!(pk.hash_verify(&digest, &sig, ctx, &other_oid));
-    }
-    assert_eq!(
-        sk.try_hash_sign_with_seed(&seed, &[9u8; 1025], ctx, &other_oid)
-            .err(),
-        Some(Error::InvalidPreHashDigest)
-    );
+#[test]
+fn hash_sign_digest_and_oid_checks_44() {
+    hash_sign_digest_and_oid_checks::<MlDsa44ParameterSet>();
+}
+
+#[test]
+fn hash_sign_digest_and_oid_checks_65() {
+    hash_sign_digest_and_oid_checks::<MlDsa65ParameterSet>();
+}
+
+#[test]
+fn hash_sign_digest_and_oid_checks_87() {
+    hash_sign_digest_and_oid_checks::<MlDsa87ParameterSet>();
 }
 
 // Decoding slices of the wrong length reports InvalidLength, and over-long contexts report

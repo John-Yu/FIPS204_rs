@@ -342,7 +342,7 @@ pub(crate) fn sign_internal<
         // 23: if ||z||∞ ≥ Gamma1 − β or ||r0||∞ ≥ Gamma2 − β then (z, h) ← ⊥    ▷ Validity checks
         let z_norm = infinity_norm(&z);
         let r0_norm = infinity_norm(&r0);
-        // CTEST is used only for constant-time measurements via `dudect`
+        // CTEST is a hook for external constant-time measurements; currently always false
         if !CTEST && ((z_norm >= (gamma1 - beta)) || (r0_norm >= (gamma2 - beta))) {
             kappa_ctr += u16::try_from(L).expect("cannot fail; L is static parameter");
             continue;
@@ -378,7 +378,7 @@ pub(crate) fn sign_internal<
         // There is effectively no step 22 due to formatting error in spec
 
         // 28: if ||⟨⟨c_t_0⟩⟩||∞ ≥ Gamma2 or the number of 1’s in h is greater than ω, then (z, h) ← ⊥
-        // CTEST is used only for constant-time measurements via `dudect`
+        // CTEST is a hook for external constant-time measurements; currently always false
         if !CTEST
             && ((infinity_norm(&c_t_0) >= gamma2)
                 || (h.iter().map(|h_i| h_i.0.iter().sum::<i32>()).sum::<i32>() > omega))
